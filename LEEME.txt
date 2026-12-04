@@ -90,6 +90,8 @@ Si preferís que los datos queden solo en ese teléfono, en esa misma
 pantalla tocá "Solo en este teléfono". Ahí sí te pide crear las
 cuentas locales.
 
+Cada cambio que se sube a GitHub se prueba solo: se abre la app vacía y se comprueba que aparezca Ingresar, sin entrar a la base.
+
 
 SUMAR EL SEGUNDO TELÉFONO
 ----------------------------------------------------------------
