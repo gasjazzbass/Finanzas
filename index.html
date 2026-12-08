@@ -317,6 +317,8 @@ main{flex:1;width:100%;max-width:1320px;margin:0 auto;
 .alert .btn{width:auto;margin-left:auto;flex:none;border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
 .pill{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);
   border:1px solid var(--line);padding:6px 10px;display:inline-flex;align-items:center;gap:6px}
+.pill .nom{padding:0;letter-spacing:inherit;text-transform:inherit;line-height:1.2}
+@media(hover:hover){.pill .nom:hover{color:var(--txt)}}
 /* tarjetas de alerta con semáforo */
 .al{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);
   padding:15px 16px;margin-bottom:10px;display:flex;flex-direction:column;gap:9px;
@@ -523,6 +525,7 @@ let deferredPrompt=null, hiddenAt=0;
 function blank(){
   return {v:3,users:[],
     settings:{usdRate:1000,rateDate:todayISO(),dolarCasa:'oficial',catG:[...CAT_G],catI:[...CAT_I],
+      catCuotas:'Cuotas / Deudas',
       senales:{excede:true, ahorro:{on:true,v:10}, ritmo:true, grande:{on:true,v:0},
                cuotas:{on:true,v:30}, objetivos:true}},
     market:{dolares:[],px:{},updated:null,error:null},
@@ -536,7 +539,9 @@ function load(){
   const b=blank(); for(const k in b) if(S[k]===undefined) S[k]=b[k];
   for(const k in b.settings) if(S.settings[k]===undefined) S.settings[k]=b.settings[k];
   /* categorías que se suman en una actualización: se agregan una sola vez,
-     así si las borrás a propósito no vuelven a aparecer solas */
+     así si las borrás a propósito no vuelven a aparecer solas.
+     catNuevas guarda el nombre de fábrica, no el visible: si renombrás
+     Tarjetas, esta marca no cambia y no vuelve a entrar. */
   if(!S.settings.catNuevas) S.settings.catNuevas=[];
   ['Tarjetas'].forEach(c=>{
     if(S.settings.catNuevas.includes(c)) return;
@@ -843,6 +848,12 @@ const leerSnap=()=>{try{return JSON.parse(lsGet(SNAP))||{}}catch(e){return {}}};
 const grabarSnap=s=>lsSet(SNAP,JSON.stringify(s));
 const limpio=o=>{const c={...o};delete c._del;return JSON.stringify(c)};
 
+/* lo que se comparte en la fila config. catCuotas va siempre, así si
+   renombrás «Cuotas / Deudas» el otro teléfono usa el mismo nombre. */
+function confNube(){
+  return {catG:S.settings.catG,catI:S.settings.catI,dolarCasa:S.settings.dolarCasa,
+    senales:S.settings.senales,catCuotas:S.settings.catCuotas||'Cuotas / Deudas'};
+}
 /* ---- subir lo que cambió acá ---- */
 async function empujar(){
   const snap=leerSnap(), pend=[];
@@ -859,8 +870,7 @@ async function empujar(){
       pend.push({id,hogar:sbSes.hogar,tipo,data:{id},borrado:true});
   });
   /* ajustes compartidos (categorías y qué dólar se usa) */
-  const conf={catG:S.settings.catG,catI:S.settings.catI,dolarCasa:S.settings.dolarCasa,
-    senales:S.settings.senales};
+  const conf=confNube();
   if(snap['config:config']!==JSON.stringify(conf))
     pend.push({id:'config',hogar:sbSes.hogar,tipo:'config',data:conf,borrado:false});
 
@@ -894,10 +904,10 @@ async function traer(){
       if(!f.borrado&&f.data){
         S.settings.catG=f.data.catG||S.settings.catG;
         S.settings.catI=f.data.catI||S.settings.catI;
+        if(f.data.catCuotas) S.settings.catCuotas=f.data.catCuotas;
         if(f.data.dolarCasa) S.settings.dolarCasa=f.data.dolarCasa;
         if(f.data.senales) S.settings.senales=f.data.senales;
-        snap[k]=JSON.stringify({catG:S.settings.catG,catI:S.settings.catI,
-          dolarCasa:S.settings.dolarCasa,senales:S.settings.senales});
+        snap[k]=JSON.stringify(confNube());
         cambios++;
       }
       return;
@@ -2396,17 +2406,18 @@ function vSet(){
 
   <div class="sect">
     <div class="sechead"><div class="sectitle">Categorías</div></div>
+    <div class="help" style="margin:0 0 14px">Tocá un nombre para renombrarlo. Borrar solo lo saca de la lista: los movimientos quedan como están.</div>
     <div class="panel">
       <h3>Gastos</h3>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
-        ${S.settings.catG.map(c=>`<span class="pill">${esc(c)}<button data-act="delcat" data-t="G" data-c="${esc(c)}" class="dim">×</button></span>`).join('')}
+        ${S.settings.catG.map(c=>pillCat('G',c)).join('')}
       </div>
       <button class="btn sm" data-act="addcat" data-t="G">+ Agregar</button>
     </div>
     <div class="panel" style="margin-top:12px">
       <h3>Ingresos</h3>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
-        ${S.settings.catI.map(c=>`<span class="pill">${esc(c)}<button data-act="delcat" data-t="I" data-c="${esc(c)}" class="dim">×</button></span>`).join('')}
+        ${S.settings.catI.map(c=>pillCat('I',c)).join('')}
       </div>
       <button class="btn sm" data-act="addcat" data-t="I">+ Agregar</button>
     </div>
@@ -2537,7 +2548,8 @@ function openForm(o){
     const on=g.querySelector('button.on'); if(on)vals[g.dataset.seg]=on.dataset.v;
     g.onclick=e=>{const b=e.target.closest('button'); if(!b)return;
       g.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
-      vals[g.dataset.seg]=b.dataset.v};
+      vals[g.dataset.seg]=b.dataset.v;
+      if(o.onCambio) o.onCambio(g.dataset.seg, b.dataset.v, root)};
   });
   /* avisa cuando cambia un campo, para formularios que se ajustan solos */
   if(o.onCambio){
@@ -2562,6 +2574,22 @@ function openForm(o){
   if(window.innerWidth>900){const f0=root.querySelector('input,select'); if(f0)f0.focus()}
 }
 function closeForm(){$('#modalRoot').innerHTML=''}
+function preguntarCat(msg, si, no){
+  hap('warn');
+  $('#modalRoot').innerHTML=`<div class="ovl"><div class="modal" style="max-width:420px">
+    <div class="grab"></div><h2>Renombrar</h2>
+    <div style="font-size:14px;font-weight:300;line-height:1.6">${msg}</div>
+    <div class="mact" style="margin-top:24px;flex-direction:column">
+      <button class="btn solid" data-x="si">Sí, actualizar los existentes</button>
+      <button class="btn" data-x="no">No, solo la lista</button>
+      <button class="btn ghost" data-x="cancel">Cancelar</button>
+    </div></div></div>`;
+  const root=$('#modalRoot');
+  root.querySelector('[data-x=cancel]').onclick=closeForm;
+  root.querySelector('.ovl').onclick=e=>{if(e.target.classList.contains('ovl'))closeForm()};
+  root.querySelector('[data-x=si]').onclick=()=>{closeForm();si()};
+  root.querySelector('[data-x=no]').onclick=()=>{closeForm();no()};
+}
 function confirmar(msg,fn){
   hap('warn');
   $('#modalRoot').innerHTML=`<div class="ovl"><div class="modal" style="max-width:400px">
@@ -2588,9 +2616,80 @@ const del=(k,id,msg)=>()=>{S[k]=S[k].filter(x=>x.id!==id);save();render();toast(
 /* ============================================================
    FORMULARIOS
    ============================================================ */
+function pillCat(t,c){
+  return `<span class="pill"><button class="nom" data-act="rencat" data-t="${t}" data-c="${esc(c)}" title="Renombrar">${esc(c)}</button><button data-act="delcat" data-t="${t}" data-c="${esc(c)}" class="dim" title="Borrar">×</button></span>`;
+}
+/* sin espacios de más; la comparación no distingue mayúsculas ni acentos */
+function nombreCat(s){return String(s||'').trim().replace(/\s+/g,' ')}
+function validarCat(arr, crudo, excepto){
+  const nombre=nombreCat(crudo);
+  if(!nombre) return {error:'El nombre no puede quedar vacío.'};
+  const ya=arr.find(c=>c!==excepto && norm(nombreCat(c))===norm(nombre));
+  if(ya) return {error:'Ya está «'+ya+'». No hace falta otra igual.'};
+  return {nombre};
+}
+function usosCat(c, tipo){
+  const tx=(S.tx||[]).filter(x=>x.cat===c&&(!tipo||x.type===tipo));
+  const rec=(S.rec||[]).filter(x=>x.cat===c&&(!tipo||x.type===tipo));
+  return {nTx:tx.length, nRec:rec.length};
+}
+function fraseUso(nTx, nRec){
+  const txt=(n,uno,varios)=>n===1?'1 '+uno:n+' '+varios;
+  if(!nTx&&!nRec) return 'No la usa ningún movimiento ni fijo.';
+  if(!nTx) return (nRec===1?'La usa 1 fijo.':'La usan '+nRec+' fijos.')+' Ningún movimiento la usa.';
+  if(!nRec) return (nTx===1?'La usa 1 movimiento.':'La usan '+nTx+' movimientos.')+' Ningún fijo la usa.';
+  return 'La usan '+txt(nTx,'movimiento','movimientos')+' y '+txt(nRec,'fijo','fijos')+'.';
+}
+/* lista del tipo elegido. Si el registro trae una que ya no está
+   (borrada o del otro tipo), se muestra igual para no perderla. */
+function opcionesCat(tipo, huerfana){
+  const base=(tipo==='ingreso'?S.settings.catI:S.settings.catG).slice();
+  if(huerfana && !base.includes(huerfana)) base.push(huerfana);
+  return base;
+}
+function catField(tipo, actual, def, help){
+  const f={k:'cat',label:'Categoría',type:'select',
+    opts:opcionesCat(tipo, actual).map(c=>({v:c,l:c})), def:actual||def};
+  if(help) f.help=help;
+  return f;
+}
+function alCambiarTipo(orig){
+  return function(k,v,root){
+    if(k!=='type') return;
+    const sel=root.querySelector('select[data-k=cat]');
+    if(!sel) return;
+    const huerfana=orig&&v===orig.type?orig.cat:'';
+    const previa=sel.value;
+    const lista=opcionesCat(v, huerfana);
+    sel.innerHTML=lista.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    sel.value=lista.includes(previa)?previa:(lista.includes(huerfana)?huerfana:(lista[0]||''));
+  };
+}
+function aplicarRenCat(t, viejo, nombre, tambien){
+  const arr=t==='G'?S.settings.catG:S.settings.catI;
+  const i=arr.indexOf(viejo);
+  if(i<0) return;
+  arr[i]=nombre;
+  if(tambien){
+    const tipo=t==='G'?'gasto':'ingreso';
+    (S.tx||[]).forEach(x=>{if(x.type===tipo&&x.cat===viejo) x.cat=nombre});
+    (S.rec||[]).forEach(x=>{if(x.type===tipo&&x.cat===viejo) x.cat=nombre});
+  }
+  /* el pago de una cuota usa este nombre: si se renombra en gastos,
+     las cuotas nuevas siguen cayendo en la misma categoría */
+  if(t==='G'&&(S.settings.catCuotas||'Cuotas / Deudas')===viejo) S.settings.catCuotas=nombre;
+  /* la marca de fábrica de Tarjetas no se reescribe: si no, al recargar
+     la app volvería a meter «Tarjetas» en la lista */
+  if(t==='G'&&viejo==='Tarjetas'){
+    if(!S.settings.catNuevas) S.settings.catNuevas=[];
+    if(!S.settings.catNuevas.includes('Tarjetas')) S.settings.catNuevas.push('Tarjetas');
+  }
+  /* igual que al editar un movimiento: save() marca el cambio y, si hay
+     nube, se sube. La base pone updated_at para que el otro teléfono lo baje. */
+  save(); render(); toast('Categoría renombrada');
+}
 function formTx(id){
   const t=id?S.tx.find(x=>x.id===id):null;
-  const cats=[...S.settings.catG,...S.settings.catI];
   openForm({
     title:t?'Editar movimiento':'Nuevo movimiento',
     values:t||{date:todayISO(),type:'gasto'},
@@ -2600,10 +2699,11 @@ function formTx(id){
       {k:'amount',label:'Monto',type:'number',step:'0.01',req:true,half:true,ph:'0,00'},
       {k:'date',label:'Fecha',type:'date',req:true,half:true},
       curF(),
-      {k:'cat',label:'Categoría',type:'select',opts:cats.map(c=>({v:c,l:c})),def:'Supermercado'},
+      catField((t&&t.type)||'gasto', t&&t.cat, 'Supermercado'),
       {k:'note',label:'Detalle',ph:'Ej: Coto, quincena'},
       ownerF(),scopeF()
     ],
+    onCambio:alCambiarTipo(t),
     onSave(v){
       const o={id:t?t.id:uid(),date:v.date,type:v.type,amount:Number(v.amount),cur:v.cur,
         cat:v.cat,note:v.note,owner:v.owner,scope:v.scope,recId:t?t.recId:null};
@@ -2614,7 +2714,6 @@ function formTx(id){
 }
 function formRec(id){
   const r=id?S.rec.find(x=>x.id===id):null;
-  const cats=[...S.settings.catG,...S.settings.catI];
   openForm({
     title:r?'Editar fijo':'Nuevo gasto fijo',
     values:r?{...r,active:r.active===false?'no':'si'}:{type:'gasto',day:1,active:'si',aviso:AVISO_DEF},
@@ -2627,11 +2726,12 @@ function formRec(id){
       {k:'aviso',label:'Avisame (días antes)',type:'number',step:'1',def:AVISO_DEF,
         help:'0 avisa recién el mismo día. Vacío cuenta como 3. Si el mes no tiene ese día (el 31 en noviembre), el aviso y el registro caen el último día. En un ingreso no se usa.'},
       curF(),
-      {k:'cat',label:'Categoría',type:'select',opts:cats.map(c=>({v:c,l:c})),def:'Servicios',
-        help:'Alquiler y expensas, servicios, impuestos o el pago de la tarjeta.'},
+      catField((r&&r.type)||'gasto', r&&r.cat, 'Servicios',
+        'Alquiler y expensas, servicios, impuestos o el pago de la tarjeta.'),
       ownerF(),scopeF(),
       {k:'active',label:'Estado',type:'seg',opts:[{v:'si',l:'Activo'},{v:'no',l:'Pausado'}],def:'si'}
     ],
+    onCambio:alCambiarTipo(r),
     onSave(v){
       const o={id:r?r.id:uid(),name:v.name,type:v.type,amount:Number(v.amount),cur:v.cur,
         day:Math.min(31, Math.max(1, Math.round(Number(v.day))||1)),
@@ -2693,7 +2793,7 @@ function payDebt(id){
   const d=S.debts.find(x=>x.id===id); if(!d||d.pagadas>=d.cuotas)return;
   d.pagadas++;
   S.tx.push({id:uid(),date:todayISO(),type:'gasto',amount:Number(d.cuota),cur:d.cur,
-    cat:'Cuotas / Deudas',note:d.name+' · cuota '+d.pagadas+'/'+d.cuotas,owner:d.owner,scope:d.scope});
+    cat:S.settings.catCuotas||'Cuotas / Deudas',note:d.name+' · cuota '+d.pagadas+'/'+d.cuotas,owner:d.owner,scope:d.scope});
   save();render();toast('Cuota '+d.pagadas+'/'+d.cuotas+' registrada');
 }
 function formBox(id){
@@ -2913,8 +3013,30 @@ function formParam(k){
 function formCat(t){
   openForm({title:'Nueva categoría de '+(t==='G'?'gasto':'ingreso'),
     fields:[{k:'c',label:'Nombre',req:true}],
-    onSave(v){const arr=t==='G'?S.settings.catG:S.settings.catI;
-      if(!arr.includes(v.c))arr.push(v.c); save();render()}});
+    onSave(v){
+      const arr=t==='G'?S.settings.catG:S.settings.catI;
+      const r=validarCat(arr, v.c);
+      if(r.error) return ferr(r.error);
+      arr.push(r.nombre); save(); render(); toast('Categoría agregada');
+    }});
+}
+function formRenCat(t, viejo){
+  openForm({title:'Renombrar categoría', values:{c:viejo},
+    fields:[{k:'c',label:'Nombre',req:true}],
+    onSave(v){
+      const arr=t==='G'?S.settings.catG:S.settings.catI;
+      const r=validarCat(arr, v.c, viejo);
+      if(r.error) return ferr(r.error);
+      if(r.nombre===viejo) return;
+      const tipo=t==='G'?'gasto':'ingreso';
+      const u=usosCat(viejo, tipo);
+      const aplicar=tambien=>aplicarRenCat(t, viejo, r.nombre, tambien);
+      if(!u.nTx&&!u.nRec){ aplicar(false); return; }
+      preguntarCat('¿Actualizar también los movimientos y fijos de '+tipo+' que dicen «'+esc(viejo)+'»?<br><br>'
+        +fraseUso(u.nTx, u.nRec)+' Si no, solo cambia el nombre en la lista y los que ya están cargados quedan como estaban.',
+        ()=>aplicar(true), ()=>aplicar(false));
+      return false;
+    }});
 }
 function formPw(){
   const nube=enNube();
@@ -3076,9 +3198,16 @@ document.addEventListener('click',e=>{
     saverate:()=>{const v=Number($('#setRate').value);
       if(v>0){S.settings.usdRate=v;S.settings.rateDate=todayISO();save();render();toast('Cotización actualizada')}},
     addcat:()=>formCat(b.dataset.t),
-    delcat:()=>{const t=b.dataset.t,c=b.dataset.c;
-      if(t==='G')S.settings.catG=S.settings.catG.filter(x=>x!==c); else S.settings.catI=S.settings.catI.filter(x=>x!==c);
-      save();render()},
+    rencat:()=>formRenCat(b.dataset.t, b.dataset.c),
+    delcat:()=>{
+      const t=b.dataset.t, c=b.dataset.c, u=usosCat(c);
+      confirmar('¿Borrar «'+esc(c)+'»?<br><br>'+fraseUso(u.nTx, u.nRec)
+        +' Borrarla solo la saca de la lista: los movimientos y los fijos que ya la tienen conservan la categoría.',()=>{
+        if(t==='G') S.settings.catG=S.settings.catG.filter(x=>x!==c);
+        else S.settings.catI=S.settings.catI.filter(x=>x!==c);
+        save(); render();
+      });
+    },
     chpw:formPw, exp:exportar, imp:importar,
     wipe:()=>confirmar('Se borran TODOS los datos y los usuarios de este dispositivo. Vas a tener que configurar la app de cero.',()=>{
       lsDel(LS);lsDel(SESS);lsDel(DEV);S=blank();me=null;renderAuth()})
@@ -3086,7 +3215,7 @@ document.addEventListener('click',e=>{
   if(A[a]){
     /* el pulso lo elige la acción: abrir, confirmar o simplemente tocar */
     hap(/^(del|wipe|logout|desconectar|pinoff)/.test(a)?'warn'
-       :/^(new|edit|imp|exp|conectar|addcat|chpw|minombre|install|price|boxmov|recgo|pagado)/.test(a)?'abrir':'tap');
+       :/^(new|edit|imp|exp|conectar|addcat|rencat|chpw|minombre|install|price|boxmov|recgo|pagado)/.test(a)?'abrir':'tap');
     e.preventDefault();A[a]();
   }
 });
