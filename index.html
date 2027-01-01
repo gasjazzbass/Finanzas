@@ -737,6 +737,8 @@ let sbSes=null, cloudCfg=null, syncTimer=null, syncing2=false, syncEstado='';
    la app puede mostrar el ingreso, pero la base solo responde si el
    mail está en orbit_invitados. La clave secreta no va acá. */
 const NUBE_URL='https://bsngvfqtcnvgcoxjrslm.supabase.co';
+/* Clave pública para los avisos push. Es pública: la privada queda solo en el servidor. */
+const VAPID_PUBLIC_KEY='BFsQnflxXKg1vchp5xNXXQ9USupVFZrqjwjTIwvY9ozP-qZo49MUpq7X7gfy2bcZT3Gxhn66xNXrB61yefm-gqc';
 const NUBE_KEY='sb_publishable_xwBBC0jDgQw2P0WSX0wDYQ_wlhvhW3R';
 function nubeEmpotrada(){
   if(!/^https:\/\/.+\.supabase\.co$/.test(NUBE_URL)) return null;
@@ -1245,7 +1247,8 @@ async function doNubeLoginCon(e,p,nombre){
   }
 }
 function desconectar(){
-  confirmar('Vas a desconectar este teléfono de la base compartida. Los datos siguen en la nube y en este teléfono queda una copia.',()=>{
+  confirmar('Vas a desconectar este teléfono de la base compartida. Los datos siguen en la nube y en este teléfono queda una copia.',async ()=>{
+    await desactivarPushOrbit(true);
     lsDel(CLOUD); lsDel(SB); lsDel(SNAP); lsDel(PULL); lsDel(SESS); lsDel(DEV); lsDel(SOLO);
     cloudCfg=null; sbSes=null; me=null;
     clearInterval(window._sbLoop);
@@ -1341,6 +1344,7 @@ function render(keepScroll){
   $('#main').innerHTML=({dash:vDash,mov:vMov,fijos:vFijos,ahorro:vAhorro,inv:vInv,
     set:vSet,alertas:vAlertas,rep:vReportes,comp:vReportes})[view]();
   $('#fab').classList.toggle('hide',!(view==='dash'||view==='mov'));
+  if(view==='set') leerEstadoPush();
   window.scrollTo({top:keepScroll?y:0});
   if(foco!==null){const n=$('#q');if(n){n.focus();try{n.setSelectionRange(foco,foco)}catch(e){}}}
 }
@@ -2370,6 +2374,11 @@ function vSet(){
       <h3>Instalar</h3>
       <div class="help" style="margin:0 0 14px">Agregala a la pantalla de inicio para abrirla como una app, sin la barra del navegador.</div>
       <button class="btn sm" data-act="install">Cómo instalarla</button></div>`}
+    <div class="panel" style="margin-top:12px">
+      <h3>Avisos al celular</h3>
+      <div class="help" style="margin:0 0 14px" id="pushTexto">${txtPush()}</div>
+      ${botonPush()}
+    </div>
   </div>
 
   <div class="sect">
@@ -3147,6 +3156,7 @@ document.addEventListener('click',e=>{
     doconectar:doConectar, donubelogin:doNubeLogin, doalta:doAlta,
     domodoalta:()=>authNube($('#auth'),'alta'), domodologin:()=>authNube($('#auth')),
     desconectar, sincro:()=>sincronizar(true),
+    pushon:()=>activarPushOrbit(), pushoff:()=>desactivarPushOrbit(),
     minombre:()=>openForm({title:'Mi nombre',values:{n:me.name},
       fields:[{k:'n',label:'Cómo aparecen mis gastos',req:true,
         help:'Es el nombre con el que se firma cada movimiento que cargás y el que ve la otra persona.'}],
@@ -3254,6 +3264,99 @@ else{
   const su=sid?S.users.find(u=>u.id===sid):null;
   if(su){me=su;boot()}else renderAuth();
 }
+
+/* ============================================================
+   AVISOS PUSH AL CELULAR
+   Cada celular se suscribe por su cuenta y guarda la suscripción en
+   orbit_push_subscriptions. El servidor manda el aviso una vez por día.
+   El permiso se pide solo al tocar el botón.
+   ============================================================ */
+function urlB64ToUint8Array(s){
+  const pad='='.repeat((4-s.length%4)%4);
+  const raw=atob((s+pad).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from(raw, c=>c.charCodeAt(0));
+}
+function bufToB64Url(buf){
+  return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+const pushSoportado=()=>'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const esIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const instalada=()=>matchMedia('(display-mode: standalone)').matches||!!navigator.standalone;
+
+function txtPush(){
+  if(!conectado()) return 'Conectá este teléfono a la base compartida para recibir avisos.';
+  if(esIOS()&&!instalada()) return 'En iPhone, primero agregá Orbit a la pantalla de inicio. Después vas a poder activar los avisos.';
+  if(!pushSoportado()) return 'Este navegador no permite avisos.';
+  if(Notification.permission==='denied') return 'Los avisos están bloqueados. Habilitalos en los permisos del navegador.';
+  if(pushActivo) return 'Activados en este celular. Te avisamos a la mañana cuando se acerca el vencimiento de un gasto fijo que todavía no marcaste como Pagado.';
+  return 'Te avisamos a la mañana cuando se acerca el vencimiento de un gasto fijo que todavía no marcaste como Pagado.';
+}
+function botonPush(){
+  if(!conectado()||!pushSoportado()||(esIOS()&&!instalada())||Notification.permission==='denied') return '';
+  return pushActivo
+    ? '<button class="btn sm" data-act="pushoff">Desactivar avisos en este celular</button>'
+    : '<button class="btn sm" data-act="pushon">Activar avisos en este celular</button>';
+}
+
+let pushActivo=false, pushLeyendo=false;
+/* Mira si este celular ya está suscripto y, si cambió, vuelve a dibujar Ajustes. */
+async function leerEstadoPush(){
+  if(pushLeyendo||!pushSoportado()) return;
+  pushLeyendo=true;
+  let nuevo=false;
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    nuevo=!!(await reg.pushManager.getSubscription());
+  }catch(e){ nuevo=false; }
+  pushLeyendo=false;
+  if(nuevo!==pushActivo){ pushActivo=nuevo; if(view==='set') render(true); }
+}
+
+async function activarPushOrbit(){
+  try{
+    let perm=Notification.permission;
+    if(perm==='default') perm=await Notification.requestPermission();
+    if(perm!=='granted'){ toast('No se activaron: falta dar permiso'); render(); return; }
+    const reg=await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub){
+      sub=await reg.pushManager.subscribe({
+        userVisibleOnly:true,
+        applicationServerKey:urlB64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+    }
+    await sbFetch('/rest/v1/orbit_push_subscriptions?on_conflict=endpoint',{
+      method:'POST',
+      headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},
+      body:JSON.stringify({
+        endpoint:sub.endpoint,
+        user_id:sbSes.user.id,
+        p256dh:bufToB64Url(sub.getKey('p256dh')),
+        auth:bufToB64Url(sub.getKey('auth')),
+        actualizado:new Date().toISOString()
+      })
+    });
+    pushActivo=true; render(); toast('Avisos activados en este celular');
+  }catch(e){ toast('No se pudieron activar los avisos'); }
+}
+
+/* silencioso: al desconectar el teléfono, sin mensajes propios */
+async function desactivarPushOrbit(silencioso){
+  try{
+    if(!pushSoportado()) return;
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(sub){
+      try{
+        await sbFetch('/rest/v1/orbit_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE'});
+      }catch(e){ if(!silencioso) throw e; }
+      await sub.unsubscribe();
+    }
+    pushActivo=false;
+    if(!silencioso){ render(); toast('Avisos desactivados en este celular'); }
+  }catch(e){ if(!silencioso) toast('No se pudieron desactivar'); }
+}
+
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
   window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
